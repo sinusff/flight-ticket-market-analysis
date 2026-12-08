@@ -282,3 +282,79 @@ To evaluate how ticket prices behave as departure approaches (`hours_to_flight -
 1. **A Single Market Average Hides Two Opposite Last-Minute Risks:** Regulators monitoring only market-wide medians (`~1.00`) would miss simultaneous last-minute upper-tail surges (`P90 = 1.53×`) and off-peak seat dumping (`P25 < 0.80×`).
 2. **Visible Regulatory Ceilings on Domestic vs. Uncapped International Routes:** Scatter plots (**Figure 5**) directly reveal strict horizontal Economy price ceilings on domestic routes (`164.14M` on `MHD-THR`, `158.25M` on `SYZ-THR`), whereas international routes (`IST-IKA`) exhibit wide, uncapped dispersion.
 3. **Critical `6–12h` Surge Window:** Several major domestic corridors (`THR-SYZ` `1.62×`, `KER-THR` `1.38×`, `SYZ-THR` `1.32×`) experience their sharpest price jump `6–12 hours` before takeoff—identifying a prime target window for automated regulatory monitoring.
+
+---
+
+## Part 5: Anomaly & Unusual Behavior Detection Using Machine Learning
+
+### 5.1 Definition of Unusual Behavior
+Rather than flagging only simple high-price threshold breaches (covered in Part 2), this section defines **unusual behavior** as **multivariate pricing and timing anomalies**—ticket offers whose behavior deviates jointly from peers across route, cabin, airline, booking lead time, and same-flight listings. This captures four distinct anomaly behaviors:
+1. **Extreme High-Price Spikes:** Fares far above route-cabin and lead-time norms.
+2. **Abnormal Low-Price / Underpricing Outliers:** Suspiciously cheap fares (`<= 0.60×` route median) that may signal bait pricing, dumping, or data-entry errors.
+3. **Multivariate Airline / Peer Divergence:** Offers that appear moderate against overall route medians but diverge sharply when evaluated jointly against carrier baselines and competing offers on the exact same flight.
+4. **Negative Lead-Time + Price Anomalies:** Stale or clock-shifted offers (`crawled_at > dep_datetime`) paired with extreme price distortions.
+
+---
+
+### 5.2 Input Features & Model Selection (`src/05_anomaly_detection.py`)
+
+#### Engineered Input Features (`6` Contextual Features)
+Feeding raw `price` or raw `route` categories into a model would falsely isolate legitimate high-fare international routes (`IST-DXB`) or rare categories. Therefore, six scale-invariant contextual features were engineered and standardized with `StandardScaler`:
+1. **`log_ratio_route_cabin`:** $\ln(\text{price} / \text{median}_{\text{route, cabin}})$ — measures symmetric relative price deviation (both high spikes and deep underpricing) within exact route and cabin.
+2. **`robust_z_route_cabin`:** $(\text{price} - \text{median}_{\text{route, cabin}}) / \text{scale}$, using `1.4826 × MAD` (with `IQR` fallback and a `5%` minimum scale floor to prevent numerical blowups on fixed-tariff corridors).
+3. **`log_ratio_airline_cabin`:** $\ln(\text{price} / \text{median}_{\text{Airline, cabin}})$ — captures fare deviations relative to the operating carrier's own pricing level.
+4. **`log_ratio_route_leadtime`:** $\ln(\text{price} / \text{median}_{\text{route, cabin, lead\_bucket}})$ — accounts for booking lead time (`>3d`, `1-3d`, `6-24h`, `0-6h`, `<0h`) so normal last-minute shifts are not misclassified.
+5. **`log_same_flight_ratio`:** $\ln(\text{price} / \min\text{price}_{\text{same flight, cabin}})$ — measures price spread across offers on the exact same flight (`0` for single-offer flights).
+6. **`hours_to_flight`:** Continuous hours remaining until scheduled departure.
+
+#### Why `Isolation Forest`?
+We selected **`IsolationForest(n_estimators=300, contamination=0.01, random_state=42)`** from `scikit-learn`:
+- **How it works:** An unsupervised ensemble of `300` randomized decision trees that recursively partition the 6-dimensional feature space. Normal observations lie in dense regions and require many random splits to isolate (long path length), whereas unusual observations sit in sparse regions and get isolated in very few splits (short path length, yielding negative `decision_function` scores).
+- **Why it fits this problem:** (1) Requires **no ground-truth fraud labels**, (2) makes **no Gaussian distribution assumptions** (critical for heavily skewed airfares), (3) detects **both upper-tail spikes and lower-tail/multivariate anomalies**, and (4) provides continuous severity scores for ranking audit priorities.
+
+---
+
+### 5.3 Implementation Outputs & Visual Analysis
+
+![Isolation Forest Score Distribution & Behavior Breakdown](../outputs/figures/part5_fig1_anomaly_score_distribution.png)
+
+![Multivariate Anomaly Separation Scatter](../outputs/figures/part5_fig2_multivariate_anomaly_scatter.png)
+
+* **Detection Summary (`22,722` offers evaluated):**
+  - Flagged **`228` anomalies (`1.00%`)** at decision-score cutoff **`0.0000`** (`anomaly_score < 0`), exported to `outputs/tables/detected_anomalies.csv`.
+  - **Behavioral Mix (Figure 1B):** `137` Extreme High-Price Spikes (`60.09%`), `63` Abnormal Low-Price / Underpricing (`27.63%`), `22` Multivariate Airline / Peer Divergences (`9.65%`), and `6` Negative Lead-Time + Price Anomalies (`2.63%`).
+
+![ML Anomaly Rate by Website and Top 10 Routes](../outputs/figures/part5_fig3_anomalies_by_agency_and_routes.png)
+
+* **Breakdown by Cabin & Website (`Agancy`):**
+  - **By Cabin:** `Business` (`44 / 3,940` = `1.12%`), `Economy` (`184 / 18,743` = `0.98%`), `PremiumEconomy` (`0 / 39` = `0.00%`).
+  - **By Portal (Figure 3A):** `se` (`137 / 12,118` = `1.13%`), `al` (`39 / 3,531` = `1.10%`), `fl` (`52 / 7,054` = `0.74%`), while `sn` (`0/13`) and `ti` (`0/6`) had zero anomalies due to minimal sample size.
+  - **Top Anomalous Routes (Figure 3B):** `KIH-THR` (`16`), `IST-ADB` (`15`), `AYT-IST` (`9`), `ECN-IST` (`8`), `BUZ-THR` (`8`), `IST-DXB` (`7`), `MHD-SYZ` (`7`), `MHD-AWZ` (`7`), `AWZ-MHD` (`6`), `PGU-THR` (`6`).
+
+---
+
+### 5.4 Sample Detected Anomalies (`8` Representative High-Severity Cases)
+
+| `id` | `route` | `cabin` | `Airline` | `Agancy` | `price` (`M`) | Route Median (`M`) | Ratio | `hours_to_flight` | Segment `n` | Score | Category & Top Feature Drivers (`SD`) |
+| ---: | :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `7429582` | `IST-AUH` | `Economy` | `16` | `se` | 6,851.7 | 1,216.0 | 5.63× | 176.0 | 4 | -0.1130 | **High-Price Spike:** `log_ratio_route_leadtime (+6.3 SD)`; `log_ratio_route_cabin (+6.0 SD)` |
+| `1937809` | `VKO-LED` | `Economy` | `33` | `se` | 1,255.3 | 196.5 | 6.39× | 0.5 | 32 | -0.0919 | **High-Price Spike:** `robust_z_route_cabin (+15.4 SD)`; `log_ratio_route_cabin (+6.4 SD)` |
+| `4976100` | `AWZ-MHD` | `Economy` | `8` | `al` | 209.8 | 92.2 | 2.27× | 24.6 | 138 | -0.0917 | **High-Price Spike:** `log_same_flight_ratio (+6.3 SD)`; `robust_z_route_cabin (+5.1 SD)` |
+| `6028541` | `LED-VKO` | `Economy` | `33` | `se` | 1,256.1 | 198.9 | 6.31× | 5.4 | 51 | -0.0911 | **High-Price Spike:** `robust_z_route_cabin (+14.0 SD)`; `log_ratio_route_leadtime (+6.8 SD)` |
+| `1937810` | `SVO-LED` | `Economy` | `33` | `se` | 1,259.7 | 150.7 | 8.36× | -0.5 | 65 | -0.0886 | **Negative Lead-Time + Price:** `robust_z_route_cabin (+9.6 SD)`; `log_ratio_route_cabin (+7.4 SD)` |
+| `9073282` | `MHD-AWZ` | `Economy` | `8` | `al` | 209.8 | 98.9 | 2.12× | 2.1 | 138 | -0.0829 | **High-Price Spike:** `log_same_flight_ratio (+7.6 SD)`; `log_ratio_route_leadtime (+3.2 SD)` |
+| `4233572` | `EVN-IKA` | `Economy` | `17` | `se` | 844.2 | 184.0 | 4.59× | 23.3 | 55 | -0.0788 | **High-Price Spike:** `robust_z_route_cabin (+8.1 SD)`; `log_ratio_route_leadtime (+5.9 SD)` |
+| `9113257` | `AWZ-MHD` | `Economy` | `25` | `fl` | 205.4 | 92.2 | 2.23× | 29.0 | 138 | -0.0764 | **High-Price Spike:** `log_same_flight_ratio (+5.3 SD)`; `robust_z_route_cabin (+4.9 SD)` |
+
+*(Beyond the extreme high-price cases above, `Isolation Forest` also flagged `63` severe low-price outliers sitting down to `-1.6` in log-ratio space—around `0.20×–0.35×` route median—and `22` multivariate peer divergences visible in **Figure 2**.)*
+
+---
+
+### 5.5 Interpretation & Initial Validity Assessment
+
+![Feature Separation and Cross-Validation Overlap](../outputs/figures/part5_fig4_feature_drivers_and_overlap.png)
+
+1. **Strong Feature-Level Separation (Figure 4A):** Flagged anomalies exhibit dramatically higher mean standardized deviations than normal offers across all five pricing/peer features—led by `robust_z_route_cabin` (`~4.6 SD` vs. `~0.5 SD`), `log_ratio_route_leadtime` (`~3.0 SD`), `log_ratio_route_cabin` (`~2.95 SD`), and `log_same_flight_ratio` (`~2.0 SD`)—confirming the model relies on genuine economic/peer deviations rather than timing noise (`hours_to_flight` is balanced at `~1.0` vs. `~0.85 SD`).
+2. **High Peer Support (`91.2%` Well-Supported):** `208` out of `228` flagged anomalies (`91.2%`) come from `(route, cabin)` segments with **`>= 10` peer offers** (such as `AWZ-MHD` and `MHD-AWZ` with `n=138`), while only **`6` cases (`2.6%`)** occur in sparse `<5`-offer segments (like `7429582` on `IST-AUH` with `n=4`, which should be treated with lower confidence).
+3. **Cross-Validation with Part 2 Rules (Figure 4B):** `39` records were independently flagged by **both** `Isolation Forest` and Part 2's regulatory rules (`AWZ-MHD`, `EVN-IKA`, `VKO-LED`, `SVO-LED`, etc.), validating strong agreement on the highest-risk overpricing cases. Meanwhile, `189` new cases were discovered exclusively by ML (low-price outliers, negative lead-time distortions, and multivariate peer divergences), whereas `183` moderate cross-agency markups (`~20–50%`) remained specific to Part 2's exact same-flight comparison rule.
+4. **Domain Validity Caveat:** On foreign routes (`VKO-LED`, `SVO-LED`, `IST-ADB`), extreme high prices (`4×–8×`) may reflect multi-leg connecting itineraries or partner-airline fares rather than regulatory violations—reinforcing why human review and itinerary metadata (direct vs. multi-stop) should accompany ML triage in production.
