@@ -213,6 +213,7 @@ The dashboard supports all four required regulatory filtering dimensions plus ca
 pip install -r requirements.txt
 streamlit run dashboard/app.py
 
+```
 ---
 
 ## Part 4: Ticket Price Trend Analysis Approaching Departure
