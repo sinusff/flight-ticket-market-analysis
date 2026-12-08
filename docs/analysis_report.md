@@ -175,4 +175,39 @@ We selected **Suspected Overpricing & Unauthorized Cross-Agency Markup** and imp
    - Fare basis, ticket type (`Scheduled` vs. `Charter`), refund/baggage conditions, and remaining seat counts.
    - Real-world mapping keys for `Agancy` (to verify licensing status) and `Airline_Code`.
    - Verified checkout-page prices (to confirm whether displayed prices include/exclude taxes and portal service fees).
-   
+   ---
+
+## Part 3: Regulatory Monitoring Dashboard (`dashboard/app.py`)
+
+### 3.1 Architecture & Tooling
+An interactive, single-page regulatory dashboard was built using **`Python`**, **`Streamlit`**, and **`Plotly`** (`dashboard/app.py`). It reads the cleaned dataset (`data/processed/tickets_cleaned.csv`) via `@st.cache_data` for fast interactive filtering and displays prices in **Millions** of raw currency units (`price / 1,000,000`) for readability while preserving exact values in hover tooltips.
+
+### 3.2 Interactive Filters (Sidebar)
+The dashboard supports all four required regulatory filtering dimensions plus cabin segmentation:
+1. **Time Range (`Flight Date Range`):** Date-range picker over `flight_date`.
+2. **Flight Route (`route`):** Multi-select sorted by offer volume (`origin-dest`).
+3. **Airline (`Airline_Code`):** Multi-select sorted numerically across all `45` airlines.
+4. **Ticket-Selling Website (`Agancy`):** Multi-select across portals (`se`, `fl`, `al`, `sn`, `ti`).
+5. **Cabin Class (`cabin` — Bonus Filter):** Allows isolating `Economy`, `Business`, or `PremiumEconomy` so higher-tier cabins never distort economy price benchmarks.
+
+### 3.3 Key Performance Indicators (Top Summary Strip)
+1. **Total Listed Offers:** Total crawled ticket records matching active filters.
+2. **Distinct Flights:** Unique physical scheduled departures identified by `(flight_date, dep_time_str, flight_Num, route, Airline_Code)`—preventing multi-crawl multiplicity from being mistaken for flight capacity.
+3. **Active Routes & Airlines:** Count of distinct routes and active carriers under the current selection.
+4. **Median Ticket Price & IQR:** Robust central price (`Median`) alongside `P25–P75` interquartile range.
+5. **Avg Distinct Prices / Flight:** Average number of unique price points offered per `(flight, cabin)` unit and the share of flights exhibiting multi-price dispersion (`>1` price).
+
+### 3.4 Six Interactive Visualizations (One-Page 3×2 Grid)
+1. **Supply Volume by Top 15 Routes (Grouped Horizontal Bar):** Compares *Distinct Flights* vs. *Total Crawled Offers* per route to distinguish true flight frequency from scraping density.
+2. **Distinct Prices Offered per Flight (Bar Chart):** Displays the frequency distribution of `1`, `2`, `3`, `4`, and `5+` distinct prices offered per `(flight, cabin)` unit, highlighting dynamic repricing or cross-agency dispersion.
+3. **Ticket Price Distribution Across Top 12 Routes (Horizontal Box Plot):** Compares route price medians, spreads, and outliers, color-coded separately by `cabin`.
+4. **Airline Supply Comparison — Top 15 Airlines (Color-Encoded Bar Chart):** Ranks carriers by distinct flights supplied while encoding each airline's median ticket price via color intensity.
+5. **Ticket-Selling Website (`Agancy`) Pricing Behavior (Dual-Panel Subplot):**
+   - *Left:* Overall offer price distribution box plots per portal.
+   - *Right:* Apples-to-apples cross-agency markup comparison showing each website's average `%` premium above the lowest competing price on identical `(flight, cabin)` listings within aligned `2-hour` crawl windows.
+6. **Daily Flight Supply & Median Price Trend (Dual-Axis Bar + Line Chart):** Tracks daily distinct flight capacity alongside median ticket price across scheduled `flight_date`s.
+
+### 3.5 How to Run Locally
+```bash
+pip install -r requirements.txt
+streamlit run dashboard/app.py
