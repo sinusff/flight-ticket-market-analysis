@@ -212,3 +212,72 @@ The dashboard supports all four required regulatory filtering dimensions plus ca
 ```bash
 pip install -r requirements.txt
 streamlit run dashboard/app.py
+
+---
+
+## Part 4: Ticket Price Trend Analysis Approaching Departure
+
+### 4.1 Analytical Methodology (`src/04_price_trend_analysis.py`)
+
+To evaluate how ticket prices behave as departure approaches (`hours_to_flight -> 0`) without falling into route-mix or data-artifact traps, we structured the analysis as follows:
+1. **Pre-Departure Filtering:** Isolated **`21,840` valid pre-departure listings (`96.12%`)** with `hours_to_flight >= 0` (spanning `0` to `189.0` hours / `7.9` days ahead), while explicitly excluding **`882` negative lead-time rows (`3.88%`)** where `crawled_at > dep_datetime`.
+2. **Two-Level Evaluation:**
+   - **Market-Wide Level:** Analyzed both **raw ticket prices** (`Economy` and `Business`) and a **Route-Cabin Normalized Price Index** (`price / median_price(route, cabin)`, where `1.00` = segment baseline) across 8 lead-time buckets (`>7d`, `5-7d`, `3-5d`, `2-3d`, `1-2d`, `12-24h`, `6-12h`, `0-6h`). Normalization removes *route-mix composition bias* (e.g., expensive international routes appearing more heavily in earlier buckets).
+   - **Same-Flight Longitudinal Tracking:** Tracked **`5,351` unique flight-cabin units** (`12,856` observations) crawled across `>= 2` timestamps spanning `>= 2` hours (`max 179.4h`) to measure earliest-to-latest price direction and drift.
+   - **Three Selected Routes Comparison:** Evaluated three high-coverage Economy corridors representing distinct market archetypes: **`MHD-THR`** (Domestic Trunk, `n=991`), **`SYZ-THR`** (Domestic Regional, `n=563`), and **`IST-IKA`** (International, `n=160`).
+
+---
+
+### 4.2 Market-Wide Lead-Time Findings
+
+![Market-Wide Lead-Time Price Curves](../outputs/figures/part4_fig1_market_lead_time_raw_vs_normalized.png)
+
+#### Market-Wide Economy Lead-Time Summary (`n = 17,955` valid Economy rows)
+| Lead-Time Bucket | Offers (`n`) | Raw Median (`M`) | Raw `P25–P75` (`M`) | Normalized Median | Normalized Mean | Normalized `P90` |
+| :--- | ---: | ---: | :---: | ---: | ---: | ---: |
+| `>7d` | 598 | 130.01 | `105.95 – 200.00` | 1.041 | 1.104 | 1.416 |
+| `5-7d` | 2,423 | 131.07 | `103.43 – 200.00` | 1.004 | 1.069 | 1.416 |
+| `3-5d` | 2,410 | 130.94 | `100.00 – 223.36` | 1.000 | 1.041 | 1.418 |
+| `2-3d` | 1,136 | 134.14 | `97.80 – 198.52` | 1.000 | 1.038 | 1.441 |
+| `1-2d` | 1,943 | 137.62 | `100.00 – 210.64` | 1.000 | 1.047 | 1.459 |
+| `12-24h` | 1,989 | 141.96 | `100.00 – 220.00` | 1.000 | 1.056 | 1.516 |
+| `6-12h` | 1,554 | 140.41 | `96.91 – 200.00` | 1.000 | 1.052 | **1.530** |
+| `0-6h` | 5,902 | **111.52** | `83.40 – 155.30` | **0.992** | 1.025 | 1.513 |
+
+* **Q1 — How Does Price Change as Flight Time Approaches?**
+  1. **Raw Median Drops in the Final 6 Hours (Composition + Discounting Effect):** Overall Economy median rises mildly from `130.01M` (`>7d`) to `141.96M` (`12-24h`), then drops sharply to **`111.52M`** in `0-6h` (`Business` similarly drops from `300.00M` at `5-7d` to `212.33M` at `0-6h`). This is largely driven by heavy short-haul domestic listing volume in `0-6h` (`n=5,902`) and last-minute seat clearance.
+  2. **Last-Minute Market Polarization (Controlled for Route Mix):** When normalized by `(route, cabin)` baseline (**Figure 1B**), the market-wide **median stays virtually flat (`1.041 -> 1.000 -> 0.992`; Spearman `rho = +0.0831`)**, *but the price spread widens dramatically* near departure:
+     - **Upper-tail surge:** Normalized `P90` climbs steadily from **`1.416×`** (`>7d`) to **`1.530×`** (`6-12h`), showing sharp last-minute premiums on high-demand flights.
+     - **Lower-tail discounting:** The lower quartile (`P25`) falls below **`0.80×`** in `0-6h` (and raw Economy `P25` drops from `105.95M` to `83.40M`), reflecting last-minute distress discounts on unsold seats.
+
+![Within-Flight Multi-Snapshot Repricing Trajectory](../outputs/figures/part4_fig2_within_flight_price_trajectory.png)
+
+* **Same-Flight Multi-Snapshot Dynamics (`n = 5,351` flights, `span >= 2h`):**
+  - Across `5,351` flights tracked over time (**Figure 2A**), prices **increased (`>+1%`) in `35.25%` (`1,886`)** of flights, remained **stable (`±1%`) in `35.45%` (`1,897`)**, and **decreased (`<-1%`) in `29.30%` (`1,568`)**.
+  - Median total change is **`0.00%`**, whereas **mean total change is `+3.63%`** (peaking near `+9%` around `2-3d` in **Figure 2B**) because upward price jumps are larger in magnitude than downward discounts.
+  - *Methodological Note:* Because individual agencies rarely appear more than once per flight in this dataset (only `8` same-agency repeats overall), `100.0%` of these `5,351` longitudinal trajectories span **multiple agencies (`Agancy`)** over time—meaning observed drift reflects a blend of temporal repricing and cross-agency pricing differences.
+
+---
+
+### 4.3 Route-Level Comparison: 3 Selected Routes & Top-12 Heatmap
+
+![Three Selected Routes Lead-Time Comparison](../outputs/figures/part4_fig3_three_routes_comparison.png)
+
+![Normalized Price Index Heatmap Across Top 12 Routes](../outputs/figures/part4_fig4_heatmap_route_leadtime.png)
+
+![Continuous Lead-Time Scatter Across Three Selected Routes](../outputs/figures/part4_fig5_scatter_hours_vs_price_3routes.png)
+
+* **Q2 — Is the Price Change Pattern Different Across Routes? Yes, Markedly:**
+  1. **`MHD-THR` (Domestic Trunk, `n=991`, Spearman `rho = +0.1223`):** Median price peaks mid-window at `2-3d` (**`127.81M`**), drops to `93.57M` (`6-12h`), and recovers slightly to `102.41M` (`0-6h`). Crucially, **`P90` sits flat at `164.14M` across virtually every bucket**, forming a razor-sharp horizontal ceiling line in **Figure 5**—consistent with domestic regulated fare caps.
+  2. **`SYZ-THR` (Domestic Regional, `n=563`, Spearman `rho = +0.0537`):** Declines steadily from `107.00M` (`>7d`) to `85.00M` (`1-2d`), **spikes sharply to `131.30M` in `6-12h`** (`1.32×` route median; `THR-SYZ` spikes even higher to `1.62×` in **Figure 4**), then drops back to `98.59M` (`0-6h`). Economy `P90` repeatedly hits a **`158.25M` ceiling** (**Figure 3 & Figure 5**).
+  3. **`IST-IKA` (International Corridor, `n=160`, Spearman `rho = -0.0061`):** Operates in a much higher, **uncapped pricing regime**. Economy median fluctuates between `228.38M` and `275.99M` (peak `1-2d`), while `P90` surges up to **`410.18M`**, and `Business` fares scatter broadly between `~400M` and `~1,200M` (**Figure 5**) with no horizontal tariff cap.
+  4. **Directional & Route-Type Divergence (Figure 4 Heatmap):** Looking across the Top 12 Economy routes confirms strong directional asymmetry:
+     - **Classic Last-Minute Surge:** `THR-KIH` (outbound tourism route, `rho = -0.277`) stays cheap early (`0.83–0.89×` at `>2d`) and surges to **`1.16–1.20×`** inside `48 hours`.
+     - **Last-Minute Discounting:** Inbound/regional corridors `KIH-THR` (`rho = +0.249`), `TBZ-THR` (`rho = +0.329`), and `THR-TBZ` (`rho = +0.238`) consistently fall to **`0.80–0.88×`** in the final `6 hours`.
+
+---
+
+### 4.4 Key Notable Takeaways for Regulators
+1. **A Single Market Average Hides Two Opposite Last-Minute Risks:** Regulators monitoring only market-wide medians (`~1.00`) would miss simultaneous last-minute upper-tail surges (`P90 = 1.53×`) and off-peak seat dumping (`P25 < 0.80×`).
+2. **Visible Regulatory Ceilings on Domestic vs. Uncapped International Routes:** Scatter plots (**Figure 5**) directly reveal strict horizontal Economy price ceilings on domestic routes (`164.14M` on `MHD-THR`, `158.25M` on `SYZ-THR`), whereas international routes (`IST-IKA`) exhibit wide, uncapped dispersion.
+3. **Critical `6–12h` Surge Window:** Several major domestic corridors (`THR-SYZ` `1.62×`, `KER-THR` `1.38×`, `SYZ-THR` `1.32×`) experience their sharpest price jump `6–12 hours` before takeoff—identifying a prime target window for automated regulatory monitoring.
