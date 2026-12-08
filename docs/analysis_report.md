@@ -50,8 +50,8 @@ The dataset (`Data(5).xlsx`, sheet `Tickets`) contains **22,722 records** and **
 ### 1.3 Key Data Quality Issues Identified
 
 1. **Mixed-Language & Non-Standardized `aircraft` Strings (`14.52%` unusable + `7,329` Persian rows):**
-   - `2,678` rows (`11.79%`) are `NaN`, and `622` rows (`2.74%`) contain the placeholder string `'DEF'`.
-   - `7,329` rows (`32.25%`) were recorded in Persian/Arabic across `26` variants—including diacritic/character inconsistencies (e.g., `بوئينگ 737` vs. `بويينگ 737`, `اِمبرائر` vs. `امبرائر`)—alongside mixed English casing (`Boeing 737` vs. `BOEING 737`), resulting in `189` unique English values even after translating Persian entries.
+    - `2,678` rows (`11.79%`) are `NaN`, and `622` rows (`2.74%`) contain the placeholder string `'DEF'`.
+    - `7,329` rows (`32.25%`) were recorded in Persian/Arabic across `26` variants—including subtle Unicode character and diacritic inconsistencies (e.g., hamza-on-yeh vs. plain yeh, Arabic vs. Persian yeh, and vowel marks on Boeing, Airbus, and Embraer names)—alongside mixed English casing (`Boeing 737` vs. `BOEING 737`), resulting in `189` unique English values even after translating Persian entries.
 2. **Negative Lead Times (`crawled_at > dep_datetime`):**
    - `882` rows (`3.88%`) have a crawl timestamp *after* the scheduled departure timestamp (`hours_to_flight < 0`). This likely reflects either a timezone mismatch between `crawled_at` and local `dep_time`, delayed flights remaining listed, or crawler clock drift.
 3. **Inconsistent Capitalization in `cabin`:**
@@ -300,11 +300,11 @@ Rather than flagging only simple high-price threshold breaches (covered in Part 
 
 #### Engineered Input Features (`6` Contextual Features)
 Feeding raw `price` or raw `route` categories into a model would falsely isolate legitimate high-fare international routes (`IST-DXB`) or rare categories. Therefore, six scale-invariant contextual features were engineered and standardized with `StandardScaler`:
-1. **`log_ratio_route_cabin`:** $\ln(\text{price} / \text{median}_{\text{route, cabin}})$ — measures symmetric relative price deviation (both high spikes and deep underpricing) within exact route and cabin.
-2. **`robust_z_route_cabin`:** $(\text{price} - \text{median}_{\text{route, cabin}}) / \text{scale}$, using `1.4826 × MAD` (with `IQR` fallback and a `5%` minimum scale floor to prevent numerical blowups on fixed-tariff corridors).
-3. **`log_ratio_airline_cabin`:** $\ln(\text{price} / \text{median}_{\text{Airline, cabin}})$ — captures fare deviations relative to the operating carrier's own pricing level.
-4. **`log_ratio_route_leadtime`:** $\ln(\text{price} / \text{median}_{\text{route, cabin, lead\_bucket}})$ — accounts for booking lead time (`>3d`, `1-3d`, `6-24h`, `0-6h`, `<0h`) so normal last-minute shifts are not misclassified.
-5. **`log_same_flight_ratio`:** $\ln(\text{price} / \min\text{price}_{\text{same flight, cabin}})$ — measures price spread across offers on the exact same flight (`0` for single-offer flights).
+1. **`log_ratio_route_cabin`:** `ln(price / median(route, cabin))` — measures symmetric relative price deviation (both high spikes and deep underpricing) within exact route and cabin.
+2. **`robust_z_route_cabin`:** `(price - median(route, cabin)) / scale`, using `1.4826 × MAD` (with `IQR` fallback and a `5%` minimum scale floor to prevent numerical blowups on fixed-tariff corridors).
+3. **`log_ratio_airline_cabin`:** `ln(price / median(Airline_Code, cabin))` — captures fare deviations relative to the operating carrier's own pricing level.
+4. **`log_ratio_route_leadtime`:** `ln(price / median(route, cabin, lead_bucket))` — accounts for booking lead time (`>3d`, `1-3d`, `6-24h`, `0-6h`, `<0h`) so normal last-minute shifts are not misclassified.
+5. **`log_same_flight_ratio`:** `ln(price / min_price(same flight, cabin))` — measures price spread across offers on the exact same flight (`0` for single-offer flights).
 6. **`hours_to_flight`:** Continuous hours remaining until scheduled departure.
 
 #### Why `Isolation Forest`?
